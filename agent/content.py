@@ -9,6 +9,7 @@ import tempfile
 import requests
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+import graphics
 import media
 
 TOPIC = os.environ.get("TOPIC") or "Shaxs, jamiyat, davlat"
@@ -33,18 +34,15 @@ Mavzu: {topic}
 Vazifa: o'zbek tilida (lotin yozuvida) 30-40 soniyalik Reels ssenariysi yoz.
 Qoidalar:
 - Faqat aniq, umumiy huquqiy tushunchalar. Qonun moddalari yoki raqamlarni o'ylab topma.
-- narration: butun ovoz matni, 60-80 so'z, qiziqtiruvchi boshlanish va "botda yeching" bilan tugash.
-- scenes: aynan 5 ta sahna. Sahnalar narration'ning ketma-ket qismlari bo'lsin.
-  Birinchi sahnaning text'i narration'ning boshidan boshlansin, oxirgi sahnaning text'i narration'ning oxiri bilan tugasin,
-  va text'lar narration'dagi so'zlarni aynan o'zgartirmasdan, ketma-ket, bo'shliqsiz qoplasin.
-  Har sahna uchun:
-  - text: shu sahnada ovozda aytiladigan narration qismi, aynan narration'dan nusxa olingan (o'zbekcha).
-  - visual_en: shu text'dagi ASOSIY fikrni ko'rsatadigan aniq sahna, INGLIZCHA, 1-2 jumla. Abstrakt emas, konkret narsa yoki odam
-    (masalan "a judge reading a document in a courtroom, close-up"). Matn, harf, logotip, qonun nomi bo'lmasin.
-    Huquqiy mavzu bo'lsa ham rasmda aniq ob'ekt bo'lsin: hujjat, sud zali, odamlar, shartnoma imzolash va hokazo.
-  - query_en: zaxira qidiruv uchun 2-3 so'zli INGLIZCHA ibora (visual_en ga mos).
-- Caption: 2-3 jumla. 5-8 ta o'zbekcha hashtag.
-Faqat JSON qaytar: {{"caption": "...", "hashtags": ["#..."], "narration": "...", "scenes": [{{"text": "...", "visual_en": "...", "query_en": "..."}}]}}"""
+- narration: butun ovoz matni, 60-80 so'z, qiziqtiruvchi boshlanish, oxirida "bio'dagi havola orqali botda yeching" degan chaqiruv bilan tugasin.
+- scenes: aynan 5 ta sahna. Har sahna uchun:
+  - text: shu sahnada aytiladigan narration qismi, aynan narration'dan nusxa (o'zgartirmasdan). Birinchi sahna narration boshidan, oxirgi sahna oxirigacha, bo'shliqsiz qoplasin. Chaqiruv oxirgi sahnaning text'iga kirmasin (u alohida kadr).
+  - headline: ekranda katta yoziladigan qisqa sarlavha, 2-5 so'z, o'zbekcha (masalan "Sud qarori qachon bekor bo'ladi?").
+  - highlight: headline ichidagi bitta asosiy so'z, aynan headline'dagidek yozilgan.
+  - template: phone | laptop | stats | list | grid dan biri, sahna mazmuniga mos (telefon ilova, kompyuter, statistika, ro'yxat, ikonkalar).
+  - items: 2-4 ta qisqa o'zbekcha yorliq (har biri 1-3 so'z), mokap ichida ko'rinadi, mazmunga mos.
+- Caption: 2-3 jumla. Oxirida "Bio'dagi havola orqali botga kiring." 5-8 ta o'zbekcha hashtag.
+Faqat JSON qaytar: {"caption": "...", "hashtags": ["#..."], "narration": "...", "scenes": [{"text": "...", "headline": "...", "highlight": "...", "template": "phone", "items": ["..."]}]}"""
 
 
 # ---------- Gemini (matn) ----------
@@ -107,40 +105,6 @@ def _gemini_json(prompt):
         print(f"Matn modeli: {model}")
         return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
     raise RuntimeError(f"Hech bir Gemini modeli ishlamadi. Oxirgi xato: {last}")
-
-
-def _scene_image(description):
-    """Gemini rasm modeli bilan sahna rasmi (PNG bytes) yoki None."""
-    prompt = ("Vertical 9:16 portrait composition, cinematic, realistic, high detail. "
-              "No text, no letters, no logos, no watermark. Scene: " + description)
-    try:
-        models = _model_names(must_contain="image")
-    except Exception as e:  # noqa: BLE001
-        print(f"Rasm modellari ro'yxati olinmadi: {e}")
-        return None
-    for model in models[:2]:
-        try:
-            r = requests.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers=_gemini_headers(),
-                json={"contents": [{"parts": [{"text": prompt}]}],
-                      "generationConfig": {"responseModalities": ["IMAGE"]}},
-                timeout=180,
-            )
-        except requests.exceptions.Timeout:
-            print(f"{model}: rasm vaqtida kelmadi")
-            continue
-        if not r.ok:
-            print(f"{model}: rasm xatosi {r.status_code} {r.text[:200]}")
-            continue
-        try:
-            for part in r.json()["candidates"][0]["content"]["parts"]:
-                if "inlineData" in part:
-                    print(f"Rasm modeli: {model}")
-                    return base64.b64decode(part["inlineData"]["data"])
-        except (KeyError, IndexError, ValueError):
-            continue
-    return None
 
 
 def _prompt(template, feedback, prev):
@@ -231,8 +195,11 @@ def _scene_durations(narration, scenes, alignment, total):
     return [s * scale for s in spans]
 
 
+CTA_SECONDS = 4.0
+
+
 def reel(feedback=None, prev=None):
-    """Qaytaradi: (data, [mp4_bytes]). Caption'ga musiqa muallifi qo'shiladi."""
+    """Qaytaradi: (data, [mp4_bytes]). Sahnalar grafik mokap, oxirida chaqiruv kadri."""
     data = _gemini_json(_prompt(REEL_PROMPT, feedback, prev))
     scenes = data["scenes"][:5]
     with tempfile.TemporaryDirectory() as tmp:
@@ -248,15 +215,18 @@ def reel(feedback=None, prev=None):
 
         clips = []
         for i, sc in enumerate(scenes):
+            png = os.path.join(tmp, f"scene{i}.png")
+            graphics.scene_png(sc.get("headline", ""), sc.get("highlight", ""),
+                               sc.get("template", "phone"), sc.get("items") or [], png)
             clip = os.path.join(tmp, f"clip{i}.mp4")
-            png = _scene_image(sc.get("visual_en") or sc.get("query_en") or "law")
-            if not png:
-                raise RuntimeError(f"Reels sahna {i + 1}: Gemini rasm bermadi, reel yaratilmadi")
-            src = os.path.join(tmp, f"img{i}.png")
-            with open(src, "wb") as f:
-                f.write(png)
-            media.make_clip("image", src, durations[i], clip)
+            media.make_clip("image", png, durations[i], clip)
             clips.append(clip)
+
+        cta_png = os.path.join(tmp, "cta.png")
+        graphics.cta_png(cta_png)
+        cta_clip = os.path.join(tmp, "cta.mp4")
+        media.make_clip("image", cta_png, CTA_SECONDS, cta_clip)
+        clips.append(cta_clip)
 
         track = media.jamendo_track("calm")
         music_path = None

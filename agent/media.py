@@ -177,7 +177,7 @@ def burn_subtitles(video, chunks, out, tmp):
             f.write(text)
         filters.append(
             f"drawtext=fontfile={FONT_BOLD}:textfile={txt}:fontsize=60:fontcolor=white"
-            f":box=1:boxcolor=black@0.55:boxborderw=22:x=(w-text_w)/2:y=h*0.70"
+            f":box=1:boxcolor=black@0.55:boxborderw=22:x=(w-text_w)/2:y=h*0.88"
             f":enable='between(t,{s:.2f},{e:.2f})'"
         )
     _run(["ffmpeg", "-y", "-i", video, "-vf", ",".join(filters),
@@ -188,10 +188,10 @@ def mix(video, voice, out, music=None):
     """Ovoz asosiy, musiqa past ovozda (agar bo'lsa)."""
     if music:
         cmd = ["ffmpeg", "-y", "-i", video, "-i", voice, "-stream_loop", "-1", "-i", music,
-               "-filter_complex", "[2:a]volume=0.12[m];[1:a][m]amix=inputs=2:duration=first:dropout_transition=2[a]",
+               "-filter_complex", "[1:a]apad[v];[2:a]volume=0.12[m];[v][m]amix=inputs=2:duration=first:dropout_transition=2[a]",
                "-map", "0:v", "-map", "[a]"]
     else:
-        cmd = ["ffmpeg", "-y", "-i", video, "-i", voice, "-map", "0:v", "-map", "1:a"]
+        cmd = ["ffmpeg", "-y", "-i", video, "-i", voice, "-filter_complex", "[1:a]apad[a]", "-map", "0:v", "-map", "[a]"]
     _run(cmd + ["-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-shortest", out])
 
 
