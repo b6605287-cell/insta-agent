@@ -35,11 +35,16 @@ Qoidalar:
 - Faqat aniq, umumiy huquqiy tushunchalar. Qonun moddalari yoki raqamlarni o'ylab topma.
 - narration: butun ovoz matni, 60-80 so'z, qiziqtiruvchi boshlanish va "botda yeching" bilan tugash.
 - scenes: aynan 5 ta sahna. Sahnalar narration'ning ketma-ket qismlari bo'lsin.
+  Birinchi sahnaning text'i narration'ning boshidan boshlansin, oxirgi sahnaning text'i narration'ning oxiri bilan tugasin,
+  va text'lar narration'dagi so'zlarni aynan o'zgartirmasdan, ketma-ket, bo'shliqsiz qoplasin.
   Har sahna uchun:
-  - visual_en: sahna tasviri, INGLIZCHA, 1-2 jumla, aniq (masalan "a judge's gavel on a wooden desk in a courtroom"). Rasmda matn, harf yoki logotip bo'lmasin.
-  - query_en: zaxira qidiruv uchun 2-3 so'zli INGLIZCHA ibora.
+  - text: shu sahnada ovozda aytiladigan narration qismi, aynan narration'dan nusxa olingan (o'zbekcha).
+  - visual_en: shu text'dagi ASOSIY fikrni ko'rsatadigan aniq sahna, INGLIZCHA, 1-2 jumla. Abstrakt emas, konkret narsa yoki odam
+    (masalan "a judge reading a document in a courtroom, close-up"). Matn, harf, logotip, qonun nomi bo'lmasin.
+    Huquqiy mavzu bo'lsa ham rasmda aniq ob'ekt bo'lsin: hujjat, sud zali, odamlar, shartnoma imzolash va hokazo.
+  - query_en: zaxira qidiruv uchun 2-3 so'zli INGLIZCHA ibora (visual_en ga mos).
 - Caption: 2-3 jumla. 5-8 ta o'zbekcha hashtag.
-Faqat JSON qaytar: {{"caption": "...", "hashtags": ["#..."], "narration": "...", "scenes": [{{"visual_en": "...", "query_en": "..."}}]}}"""
+Faqat JSON qaytar: {{"caption": "...", "hashtags": ["#..."], "narration": "...", "scenes": [{{"text": "...", "visual_en": "...", "query_en": "..."}}]}}"""
 
 
 # ---------- Gemini (matn) ----------
@@ -227,6 +232,24 @@ def _fallback_clip(query, per, out, tmp, i):
     media.make_clip("color", None, per, out)
 
 
+def _scene_durations(narration, scenes, alignment, total):
+    """Har sahna o'z narration qismi ovozda aytilgan vaqtga teng bo'ladi. Topilmasa None."""
+    starts = alignment["character_start_times_seconds"]
+    begins, pos = [], 0
+    for sc in scenes:
+        part = (sc.get("text") or "").strip()
+        idx = narration.find(part, pos) if part else -1
+        if idx < 0:
+            return None
+        begins.append(idx)
+        pos = idx + len(part)
+    begins[0] = 0
+    times = [starts[b] if b < len(starts) else total for b in begins] + [total]
+    spans = [max(0.5, times[i + 1] - times[i]) for i in range(len(scenes))]
+    scale = total / sum(spans)
+    return [s * scale for s in spans]
+
+
 def reel(feedback=None, prev=None):
     """Qaytaradi: (data, [mp4_bytes]). Caption'ga musiqa muallifi qo'shiladi."""
     data = _gemini_json(_prompt(REEL_PROMPT, feedback, prev))
@@ -237,7 +260,9 @@ def reel(feedback=None, prev=None):
         with open(voice, "wb") as f:
             f.write(voice_bytes)
         total = media.duration(voice)
-        per = total / len(scenes)
+        durations = _scene_durations(data["narration"], scenes, alignment, total)
+        if durations is None:  # sahna matni topilmadi: teng bo'lish
+            durations = [total / len(scenes)] * len(scenes)
         chunks = media.subtitle_chunks(alignment)
 
         clips = []
@@ -248,9 +273,9 @@ def reel(feedback=None, prev=None):
                 src = os.path.join(tmp, f"img{i}.png")
                 with open(src, "wb") as f:
                     f.write(png)
-                media.make_clip("image", src, per, clip)
+                media.make_clip("image", src, durations[i], clip)
             else:
-                _fallback_clip(sc.get("query_en") or "law", per, clip, tmp, i)
+                _fallback_clip(sc.get("query_en") or "law", durations[i], clip, tmp, i)
             clips.append(clip)
 
         track = media.jamendo_track("calm")
