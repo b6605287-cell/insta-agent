@@ -212,6 +212,7 @@ def reel(feedback=None, prev=None, brief=None):
         source = f"Mavzu: {TOPIC}"
     data = _gemini_json(_prompt(REEL_PROMPT, feedback, prev).replace("{source}", source))
     scenes = data["scenes"][:5]
+    style = graphics.pick_style()
     with tempfile.TemporaryDirectory() as tmp:
         voice_bytes, alignment = media.tts_with_timestamps(data["narration"])
         voice = os.path.join(tmp, "voice.mp3")
@@ -226,12 +227,13 @@ def reel(feedback=None, prev=None, brief=None):
         clips = []
         for i, sc in enumerate(scenes):
             assets = graphics.scene_assets(sc.get("headline", ""), sc.get("highlight", ""),
-                                           sc.get("template", "phone"), sc.get("items") or [])
+                                           sc.get("template", "phone"), sc.get("items") or [], style)
             clip = os.path.join(tmp, f"clip{i}.mp4")
-            graphics.render_clip(assets, durations[i] + TRANSITION, clip, fade_in=(i == 0))
+            graphics.render_clip(assets, durations[i] + TRANSITION, clip, anim=style["anim"], fade_in=(i == 0))
             clips.append(clip)
         clip = os.path.join(tmp, "cta.mp4")
-        graphics.render_clip(graphics.cta_assets(), CTA_SECONDS, clip, start=0.6, rise=120, word_gap=0.15)
+        graphics.render_clip(graphics.cta_assets(style), CTA_SECONDS, clip, anim="rise", start=0.6,
+                             rise=120, word_gap=0.15)
         clips.append(clip)
         # har bir sahna o'z boshlanish vaqtida (ovoz bo'g'inida) chiqadi
         offsets, acc = [], 0.0
@@ -250,7 +252,7 @@ def reel(feedback=None, prev=None, brief=None):
         video_all = os.path.join(tmp, "all.mp4")
         subbed = os.path.join(tmp, "subbed.mp4")
         final = os.path.join(tmp, "final.mp4")
-        media.crossfade(clips, offsets, video_all)
+        media.crossfade(clips, offsets, video_all, graphics.pick_transitions(len(clips) - 1))
         media.burn_subtitles(video_all, chunks, subbed, tmp)
         media.mix(subbed, voice, final, music_path)
         with open(final, "rb") as f:
