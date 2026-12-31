@@ -1,6 +1,6 @@
 """Tasdiqlangan postlarni Instagram'ga joylaydi (Reels yoki karusel).
 
-Ishlatiladigan Graph API: Instagram Login (graph.instagram.com).
+Ishlatiladigan Graph API: Facebook Login (graph.facebook.com) orqali Instagram.
 """
 import os
 import time
@@ -10,7 +10,7 @@ import requests
 
 from common import cfg_get, db_select, db_update
 
-GRAPH = "https://graph.instagram.com/v23.0"
+GRAPH = "https://graph.facebook.com/v23.0"
 IG_USER_ID = os.environ["INSTAGRAM_USER_ID"]
 
 
