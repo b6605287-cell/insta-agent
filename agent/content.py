@@ -1,7 +1,9 @@
-"""Matn (Gemini) va vizual (Pixabay) bilan karusel va Reels yaratish."""
+"""Matn (Gemini), AI rasmlar va Pixabay zaxirasi bilan karusel va Reels yaratish."""
+import base64
 import io
 import json
 import os
+import re
 import tempfile
 
 import requests
@@ -32,42 +34,54 @@ Vazifa: o'zbek tilida (lotin yozuvida) 30-40 soniyalik Reels ssenariysi yoz.
 Qoidalar:
 - Faqat aniq, umumiy huquqiy tushunchalar. Qonun moddalari yoki raqamlarni o'ylab topma.
 - narration: butun ovoz matni, 60-80 so'z, qiziqtiruvchi boshlanish va "botda yeching" bilan tugash.
-- scenes: aynan 5 ta sahna. Har biri: subtitle (40 belgigacha, o'zbekcha, ekranda chiqadi) va query_en (video qidiruv uchun 2-3 so'zli INGLIZCHA ibora).
+- scenes: aynan 5 ta sahna. Sahnalar narration'ning ketma-ket qismlari bo'lsin.
+  Har sahna uchun:
+  - visual_en: sahna tasviri, INGLIZCHA, 1-2 jumla, aniq (masalan "a judge's gavel on a wooden desk in a courtroom"). Rasmda matn, harf yoki logotip bo'lmasin.
+  - query_en: zaxira qidiruv uchun 2-3 so'zli INGLIZCHA ibora.
 - Caption: 2-3 jumla. 5-8 ta o'zbekcha hashtag.
-Faqat JSON qaytar: {{"caption": "...", "hashtags": ["#..."], "narration": "...", "scenes": [{{"subtitle": "...", "query_en": "..."}}]}}"""
+Faqat JSON qaytar: {{"caption": "...", "hashtags": ["#..."], "narration": "...", "scenes": [{{"visual_en": "...", "query_en": "..."}}]}}"""
 
 
-# ---------- Gemini ----------
+# ---------- Gemini (matn) ----------
 
 def _gemini_headers():
     return {"x-goog-api-key": os.environ["GEMINI_API_KEY"]}
 
 
-def _candidate_models():
-    import re
-    if os.environ.get("GEMINI_MODEL"):
-        return [os.environ["GEMINI_MODEL"]]
+def _model_names(must_contain=None, exclude=()):
+    """Gemini modellari, eng yangi versiya birinchi. must_contain: nomida bo'lishi kerak bo'lgan so'z."""
     r = requests.get(
         "https://generativelanguage.googleapis.com/v1beta/models",
         params={"pageSize": 1000}, headers=_gemini_headers(), timeout=30,
     )
     r.raise_for_status()
-    pat = re.compile(r"^gemini-(\d+(?:\.\d+)?)-flash(-lite)?$")
     found = []
     for m in r.json().get("models", []):
         name = m["name"].removeprefix("models/")
-        match = pat.match(name)
-        if not match or "generateContent" not in m.get("supportedGenerationMethods", []):
+        if not name.startswith("gemini-") or "generateContent" not in m.get("supportedGenerationMethods", []):
             continue
-        found.append(((float(match.group(1)), match.group(2) is None), name))
-    if not found:
-        raise RuntimeError("Gemini'da matnli flash modeli topilmadi")
+        if must_contain and must_contain not in name:
+            continue
+        if any(x in name for x in exclude):
+            continue
+        ver = re.search(r"gemini-(\d+(?:\.\d+)?)", name)
+        found.append(((float(ver.group(1)) if ver else 0.0, "lite" not in name), name))
     return [n for _, n in sorted(found, reverse=True)]
+
+
+def _text_models():
+    if os.environ.get("GEMINI_MODEL"):
+        return [os.environ["GEMINI_MODEL"]]
+    names = _model_names(exclude=("image", "tts", "live", "embedding", "preview", "exp", "audio", "robotics", "omni"))
+    names = [n for n in names if re.match(r"^gemini-\d+(\.\d+)?-flash(-lite)?$", n)]
+    if not names:
+        raise RuntimeError("Gemini'da matnli flash modeli topilmadi")
+    return names
 
 
 def _gemini_json(prompt):
     last = None
-    for model in _candidate_models()[:5]:
+    for model in _text_models()[:5]:
         try:
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
@@ -85,9 +99,43 @@ def _gemini_json(prompt):
             print(last)
             continue
         r.raise_for_status()
-        print(f"Ishlatildi: {model}")
+        print(f"Matn modeli: {model}")
         return json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
     raise RuntimeError(f"Hech bir Gemini modeli ishlamadi. Oxirgi xato: {last}")
+
+
+def _scene_image(description):
+    """Gemini rasm modeli bilan sahna rasmi (PNG bytes) yoki None."""
+    prompt = ("Vertical 9:16 portrait composition, cinematic, realistic, high detail. "
+              "No text, no letters, no logos, no watermark. Scene: " + description)
+    try:
+        models = _model_names(must_contain="image")
+    except Exception as e:  # noqa: BLE001
+        print(f"Rasm modellari ro'yxati olinmadi: {e}")
+        return None
+    for model in models[:2]:
+        try:
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers=_gemini_headers(),
+                json={"contents": [{"parts": [{"text": prompt}]}],
+                      "generationConfig": {"responseModalities": ["IMAGE"]}},
+                timeout=180,
+            )
+        except requests.exceptions.Timeout:
+            print(f"{model}: rasm vaqtida kelmadi")
+            continue
+        if not r.ok:
+            print(f"{model}: rasm xatosi {r.status_code} {r.text[:200]}")
+            continue
+        try:
+            for part in r.json()["candidates"][0]["content"]["parts"]:
+                if "inlineData" in part:
+                    print(f"Rasm modeli: {model}")
+                    return base64.b64decode(part["inlineData"]["data"])
+        except (KeyError, IndexError, ValueError):
+            continue
+    return None
 
 
 def _prompt(template, feedback, prev):
@@ -160,46 +208,65 @@ def carousel(feedback=None, prev=None):
 
 # ---------- Reels ----------
 
+def _fallback_clip(query, per, out, tmp, i):
+    """AI rasm bo'lmasa: Pixabay video, so'ng rasm, so'ng oddiy fon."""
+    video = media.pixabay_video(query)
+    if video:
+        src = os.path.join(tmp, f"fv{i}.mp4")
+        with open(src, "wb") as f:
+            f.write(video)
+        media.make_clip("video", src, per, out)
+        return
+    photo = media.pixabay_photo(query)
+    if photo:
+        src = os.path.join(tmp, f"fp{i}.jpg")
+        with open(src, "wb") as f:
+            f.write(photo)
+        media.make_clip("image", src, per, out)
+        return
+    media.make_clip("color", None, per, out)
+
+
 def reel(feedback=None, prev=None):
     """Qaytaradi: (data, [mp4_bytes]). Caption'ga musiqa muallifi qo'shiladi."""
     data = _gemini_json(_prompt(REEL_PROMPT, feedback, prev))
-    scenes = data["scenes"][:6]
+    scenes = data["scenes"][:5]
     with tempfile.TemporaryDirectory() as tmp:
+        voice_bytes, alignment = media.tts_with_timestamps(data["narration"])
         voice = os.path.join(tmp, "voice.mp3")
         with open(voice, "wb") as f:
-            f.write(media.tts(data["narration"]))
-        per = media.duration(voice) / len(scenes)
+            f.write(voice_bytes)
+        total = media.duration(voice)
+        per = total / len(scenes)
+        chunks = media.subtitle_chunks(alignment)
 
         clips = []
         for i, sc in enumerate(scenes):
-            query = sc.get("query_en") or "law"
             clip = os.path.join(tmp, f"clip{i}.mp4")
-            video = media.pixabay_video(query)
-            if video:
-                src = os.path.join(tmp, f"src{i}.mp4")
-                open(src, "wb").write(video)
-                media.make_clip("video", src, per, sc["subtitle"], clip, tmp)
+            png = _scene_image(sc.get("visual_en") or sc.get("query_en") or "law")
+            if png:
+                src = os.path.join(tmp, f"img{i}.png")
+                with open(src, "wb") as f:
+                    f.write(png)
+                media.make_clip("image", src, per, clip)
             else:
-                photo = media.pixabay_photo(query)
-                if photo:
-                    src = os.path.join(tmp, f"src{i}.jpg")
-                    open(src, "wb").write(photo)
-                    media.make_clip("image", src, per, sc["subtitle"], clip, tmp)
-                else:
-                    media.make_clip("color", None, per, sc["subtitle"], clip, tmp)
+                _fallback_clip(sc.get("query_en") or "law", per, clip, tmp, i)
             clips.append(clip)
 
         track = media.jamendo_track("calm")
         music_path = None
         if track:
             music_path = os.path.join(tmp, "music.mp3")
-            open(music_path, "wb").write(track["audio"])
+            with open(music_path, "wb") as f:
+                f.write(track["audio"])
             data["caption"] = f"{data['caption']}\n\n🎵 {track['artist']} – {track['name']} (Creative Commons)"
 
         video_all = os.path.join(tmp, "all.mp4")
+        subbed = os.path.join(tmp, "subbed.mp4")
         final = os.path.join(tmp, "final.mp4")
         media.concat(clips, video_all, tmp)
-        media.mix(video_all, voice, final, music_path)
+        media.burn_subtitles(video_all, chunks, subbed, tmp)
+        media.mix(subbed, voice, final, music_path)
         with open(final, "rb") as f:
             blob = f.read()
     return data, [blob]

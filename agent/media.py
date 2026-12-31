@@ -1,4 +1,5 @@
 """Tashqi xizmatlar va media yordamchilari: Pixabay, ElevenLabs, Jamendo, Supabase Storage, ffmpeg."""
+import base64
 import os
 import random
 import subprocess
@@ -10,6 +11,7 @@ from common import SB_KEY, SB_URL
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 VIDEO_CHAIN = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30"
 VOICE_ID = os.environ.get("ELEVEN_VOICE_ID", "xYNr7ASOv9x4zO9QtMy8")  # Akmal - Reels and Shorts
+FPS = 30
 
 
 def _run(cmd):
@@ -19,7 +21,7 @@ def _run(cmd):
         raise RuntimeError("ffmpeg xatosi: " + e.stderr.decode(errors="ignore")[-800:])
 
 
-# ---------- Pixabay (rasm va video) ----------
+# ---------- Pixabay (zaxira: rasm va video) ----------
 
 def _pix(endpoint, **params):
     r = requests.get(
@@ -48,18 +50,58 @@ def pixabay_video(query):
     return None
 
 
-# ---------- ElevenLabs (ovoz) ----------
+# ---------- ElevenLabs (ovoz + vaqt belgilari) ----------
 
-def tts(text):
+def tts_with_timestamps(text):
+    """(mp3 bytes, alignment) qaytaradi. alignment: belgilar va ularning boshlanish/tugash vaqtlari."""
     r = requests.post(
-        f"https://api.elevenlabs.io/v1/text-to-speech/{VOICE_ID}",
+        f"https://api.elevenlabs.io/v1/text-to-speech/{VOICE_ID}/with-timestamps",
         params={"output_format": "mp3_44100_128"},
         headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"], "Content-Type": "application/json"},
         json={"text": text, "model_id": os.environ.get("ELEVEN_MODEL", "eleven_v4")},
         timeout=300,
     )
     r.raise_for_status()
-    return r.content
+    body = r.json()
+    return base64.b64decode(body["audio_base64"]), body["alignment"]
+
+
+def subtitle_chunks(alignment, max_chars=26):
+    """Belgilar vaqtidan so'zlarni yig'ib, ekranga sig'adigan qatorlar (start, end, matn) ro'yxatini tuzadi."""
+    words = []
+    cur, ws, we = "", None, None
+    for ch, s, e in zip(alignment["characters"], alignment["character_start_times_seconds"],
+                        alignment["character_end_times_seconds"]):
+        if ch.isspace():
+            if cur:
+                words.append((cur, ws, we))
+                cur = ""
+            continue
+        if not cur:
+            ws = s
+        cur += ch
+        we = e
+    if cur:
+        words.append((cur, ws, we))
+
+    lines, line, ls, le = [], [], None, None
+    for w, s, e in words:
+        candidate = " ".join(line + [w])
+        if line and len(candidate) > max_chars:
+            lines.append((ls, le, " ".join(line)))
+            line = []
+        if not line:
+            ls = s
+        line.append(w)
+        le = e
+    if line:
+        lines.append((ls, le, " ".join(line)))
+
+    # Har qator oxiri keyingi qatorning boshiga yetsin (bo'shliqsiz)
+    for i in range(len(lines) - 1):
+        s, _, t = lines[i]
+        lines[i] = (s, lines[i + 1][0], t)
+    return lines
 
 
 # ---------- Jamendo (CC musiqa) ----------
@@ -95,22 +137,23 @@ def duration(path):
     return float(out.strip())
 
 
-def make_clip(kind, src, seconds, subtitle, out, tmp):
-    """kind: 'video' | 'image' | 'color'. 1080x1920, ustida matn bilan."""
-    sub = os.path.join(tmp, os.path.basename(out) + ".txt")
-    with open(sub, "w", encoding="utf-8") as f:
-        f.write(subtitle)
-    vf = (
-        f"{VIDEO_CHAIN},drawtext=fontfile={FONT_BOLD}:textfile={sub}:fontsize=58:fontcolor=white"
-        f":box=1:boxcolor=black@0.55:boxborderw=24:x=(w-text_w)/2:y=h*0.72"
-    )
+def make_clip(kind, src, seconds, out):
+    """kind: 'image' (AI rasm, sekin zoom) | 'video' (stok video) | 'color' (zaxira fon). 1080x1920."""
+    frames = max(1, int(round(seconds * FPS)))
+    if kind == "image":
+        vf = (
+            "scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,"
+            f"zoompan=z='min(zoom+0.0012,1.2)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            f"s=1080x1920:fps={FPS},setsar=1,format=yuv420p"
+        )
+        _run(["ffmpeg", "-y", "-i", src, "-vf", vf, "-frames:v", str(frames),
+              "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", out])
+        return
     if kind == "video":
         inp = ["-stream_loop", "-1", "-i", src]
-    elif kind == "image":
-        inp = ["-loop", "1", "-i", src]
     else:
         inp = ["-f", "lavfi", "-i", f"color=c=0x122648:s=1080x1920:d={seconds:.2f}"]
-    _run(["ffmpeg", "-y", *inp, "-t", f"{seconds:.2f}", "-an", "-vf", vf,
+    _run(["ffmpeg", "-y", *inp, "-t", f"{seconds:.2f}", "-an", "-vf", VIDEO_CHAIN,
           "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", out])
 
 
@@ -120,6 +163,25 @@ def concat(clips, out, tmp):
         for c in clips:
             f.write(f"file '{c}'\n")
     _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", out])
+
+
+def burn_subtitles(video, chunks, out, tmp):
+    """Har bir qatorni o'z vaqtida video ustiga yozadi."""
+    if not chunks:
+        _run(["ffmpeg", "-y", "-i", video, "-c", "copy", out])
+        return
+    filters = []
+    for i, (s, e, text) in enumerate(chunks):
+        txt = os.path.join(tmp, f"sub{i}.txt")
+        with open(txt, "w", encoding="utf-8") as f:
+            f.write(text)
+        filters.append(
+            f"drawtext=fontfile={FONT_BOLD}:textfile={txt}:fontsize=60:fontcolor=white"
+            f":box=1:boxcolor=black@0.55:boxborderw=22:x=(w-text_w)/2:y=h*0.70"
+            f":enable='between(t,{s:.2f},{e:.2f})'"
+        )
+    _run(["ffmpeg", "-y", "-i", video, "-vf", ",".join(filters),
+          "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "copy", out])
 
 
 def mix(video, voice, out, music=None):
