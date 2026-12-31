@@ -35,7 +35,9 @@ def ensure_token():
             timeout=30,
         )
 
-    r.raise_for_status()
+    if not r.ok:
+        # Instagram javobining matnini ko'rsatamiz (token o'zi yashirilgan)
+        raise RuntimeError(f"Token yangilanmadi ({r.status_code}): {r.text[:500]}")
     cfg_set("ig_token", r.json()["access_token"])
     cfg_set("ig_token_at", now.isoformat())
     print("Instagram token yangilandi")
