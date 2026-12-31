@@ -140,9 +140,13 @@ def _wrap(draw, text, font, width):
 
 
 def _render_slide(index, total, slide, photo):
+    bg = None
     if photo:
-        bg = ImageOps.fit(Image.open(io.BytesIO(photo)).convert("RGB"), SIZE)
-    else:
+        try:
+            bg = ImageOps.fit(Image.open(io.BytesIO(photo)).convert("RGB"), SIZE)
+        except Exception as e:  # noqa: BLE001 - buzilgan rasm bo'lsa oddiy fon
+            print(f"Karusel foni ochilmadi: {e}")
+    if bg is None:
         bg = Image.new("RGB", SIZE, (18, 38, 74))
     shade = Image.new("RGBA", SIZE, (10, 20, 45, 190))
     img = Image.alpha_composite(bg.convert("RGBA"), shade).convert("RGB")

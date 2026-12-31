@@ -34,10 +34,16 @@ def _pix(endpoint, **params):
 
 
 def pixabay_photo(query):
+    """Vertikal foto (bytes) yoki None. Yuklab olingan javob haqiqiy rasm ekanini tekshiradi."""
     hits = _pix("", q=query, image_type="photo", orientation="vertical")
-    if not hits:
-        return None
-    return requests.get(random.choice(hits)["largeImageURL"], timeout=60).content
+    random.shuffle(hits)
+    for hit in hits[:3]:
+        r = requests.get(hit["largeImageURL"], timeout=60)
+        ctype = r.headers.get("content-type", "")
+        if r.ok and ctype.startswith("image/"):
+            return r.content
+        print(f"Pixabay rasm yuklanmadi: {r.status_code} {ctype}")
+    return None
 
 
 def pixabay_video(query):
