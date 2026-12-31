@@ -13,7 +13,6 @@ from PIL import Image, ImageDraw, ImageFont
 
 from common import HEADERS, SB_KEY, SB_URL, db_insert, db_select, db_update
 
-MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 TOPIC = os.environ.get("TOPIC") or "Shaxs, jamiyat, davlat"
 SIZE = (1080, 1350)
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -32,6 +31,38 @@ Qoidalar:
 Faqat JSON qaytar: {{"caption": "...", "hashtags": ["#..."], "slides": [{{"title": "...", "body": "..."}}]}}"""
 
 
+SKIP_WORDS = ("image", "tts", "live", "embedding", "preview", "exp", "audio", "robotics")
+
+
+def gemini_headers():
+    return {"x-goog-api-key": os.environ["GEMINI_API_KEY"]}
+
+
+def pick_model():
+    """Joriy modellar ro'yxatidan matnli 'flash' modelini tanlaydi (qo'lda nom kerak emas)."""
+    if os.environ.get("GEMINI_MODEL"):
+        return os.environ["GEMINI_MODEL"]
+    r = requests.get(
+        "https://generativelanguage.googleapis.com/v1beta/models",
+        params={"pageSize": 1000},
+        headers=gemini_headers(),
+        timeout=30,
+    )
+    r.raise_for_status()
+    candidates = []
+    for m in r.json().get("models", []):
+        name = m["name"].removeprefix("models/")
+        if "generateContent" not in m.get("supportedGenerationMethods", []):
+            continue
+        if "flash" not in name or any(w in name for w in SKIP_WORDS):
+            continue
+        candidates.append(name)
+    if not candidates:
+        raise RuntimeError("Gemini'da mos flash modeli topilmadi")
+    # Eng yangi versiya odatda leksik jihatdan katta bo'ladi (masalan 3.x > 2.x)
+    return sorted(candidates, reverse=True)[0]
+
+
 def generate(feedback=None, previous_caption=None):
     revision = ""
     if previous_caption:
@@ -44,9 +75,11 @@ def generate(feedback=None, previous_caption=None):
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json"},
     }
+    model = pick_model()
+    print(f"Gemini modeli: {model}")
     r = requests.post(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent",
-        headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        headers=gemini_headers(),
         json=body,
         timeout=120,
     )
