@@ -1,8 +1,8 @@
-"""Reels kadrlari: ekran mokaplari, katta sarlavha va oxirgi chaqiruv kadri. AI rasmsiz, kodda chiziladi."""
+"""Reels kadrlari: sarlavha, ekran mokaplari va chaqiruv kadri. AI rasmsiz, kodda chiziladi."""
 import math
 import subprocess
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1080, 1920
 FPS = 30
@@ -64,19 +64,26 @@ def _wrap(d, text, font, width):
     return lines
 
 
-def _headline(d, headline, highlight, top):
-    font = _font(True, 92)
-    hl = (highlight or "").strip().lower()
+def _headline_words(d, text, highlight, top, size):
+    """Sarlavha so'zlari: har biri alohida RGBA rasm va ekrandagi joyi. Qatorlar '\\n' bilan ajratiladi."""
+    font = _font(True, size)
+    hl = set((highlight or "").lower().split())
     space = d.textlength(" ", font=font)
-    y = top
-    for line in _wrap(d, headline, font, W - 140):
-        total = sum(d.textlength(w, font=font) for w in line) + space * (len(line) - 1)
-        x = (W - total) / 2
-        for w in line:
-            color = YELLOW if w.strip(".,!?:;").lower() == hl else WHITE
-            d.text((x, y), w, font=font, fill=color, stroke_width=4, stroke_fill=(0, 0, 0))
-            x += d.textlength(w, font=font) + space
-        y += 108
+    words, y = [], top
+    for part in text.split("\n"):
+        for line in _wrap(d, part, font, W - 140):
+            total = sum(d.textlength(w, font=font) for w in line) + space * (len(line) - 1)
+            x = (W - total) / 2
+            for w in line:
+                color = YELLOW if w.strip(".,!?:;").lower() in hl else WHITE
+                l, t, r, b = font.getbbox(w, stroke_width=4)
+                img = Image.new("RGBA", (r - l + 8, b - t + 8), (0, 0, 0, 0))
+                ImageDraw.Draw(img).text((4 - l, 4 - t), w, font=font, fill=color,
+                                         stroke_width=4, stroke_fill=(0, 0, 0, 255))
+                words.append((img, int(x + l - 4), int(y + t - 4)))
+                x += d.textlength(w, font=font) + space
+            y += int(size * 1.17)
+    return words
 
 
 def _rrect(d, box, radius, fill, outline=None, width=0):
@@ -143,32 +150,28 @@ def _grid(d, items, top):
 MOCKUPS = {"phone": _phone, "laptop": _laptop, "stats": _stats, "list": _list, "grid": _grid}
 
 
-def scene_layers(headline, highlight, template, items, base_out, overlay_out):
-    """Sahna ikki qatlamda: base (fon + sarlavha, qotib turadi) va overlay (mokap, animatsiya bilan chiqadi)."""
-    img = _background()
-    d = ImageDraw.Draw(img)
+def scene_assets(headline, highlight, template, items):
+    """Sahna: base (fon + sarlavha bo'lmagan qism), words (sarlavha so'zlari), overlay (mokap)."""
+    base = _background()
+    d = ImageDraw.Draw(base)
     _centered(d, HANDLE, 90, 40, MUTED)
-    _headline(d, headline, highlight, 200)
-    img.save(base_out, "PNG")
-    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    MOCKUPS.get(template, _phone)(ImageDraw.Draw(layer), list(items or []), 720)
-    layer.save(overlay_out, "PNG")
+    words = _headline_words(d, headline, highlight, 200, 92)
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    MOCKUPS.get(template, _phone)(ImageDraw.Draw(overlay), list(items or []), 720)
+    return {"base": base, "words": words, "overlay": overlay}
 
 
-def cta_layers(base_out, overlay_out):
-    """Oxirgi kadr: base (sarlavha) va overlay (Botga kirish tugmasi, animatsiya bilan)."""
-    img = _background()
-    d = ImageDraw.Draw(img)
+def cta_assets():
+    base = _background()
+    d = ImageDraw.Draw(base)
     _centered(d, HANDLE, 90, 40, MUTED)
-    _centered(d, "Huquqni", 620, 110, WHITE, True)
-    _centered(d, "bilib oling!", 740, 110, YELLOW, True)
-    img.save(base_out, "PNG")
-    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    ld = ImageDraw.Draw(layer)
-    _rrect(ld, (120, 1000, 960, 1200), 60, (255, 210, 63))
-    _centered(ld, "Botga kirish", 1040, 72, (20, 20, 40), True)
-    _centered(ld, CTA_TEXT, 1420, 44, WHITE)
-    layer.save(overlay_out, "PNG")
+    words = _headline_words(d, "Huquqni\nbilib oling!", "bilib oling!", 560, 110)
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    _rrect(od, (120, 1000, 960, 1200), 60, YELLOW)
+    _centered(od, "Botga kirish", 1040, 72, (20, 20, 40), True)
+    _centered(od, CTA_TEXT, 1420, 44, WHITE)
+    return {"base": base, "words": words, "overlay": overlay}
 
 
 def _ease(x):
@@ -176,13 +179,12 @@ def _ease(x):
     return 1 - (1 - x) ** 3
 
 
-def render_clip(base_path, overlay_path, seconds, out, start=0.25, rise=180, reveal=1.0, bob=7):
-    """Animatsiyali klip: fon qotib turadi, overlay (mokap yoki tugma) yuqoridan ochilib suzib turadi.
-
-    Kadrlar Pillow'da chiziladi va ffmpeg'ga stdin orqali uzatiladi.
-    """
-    base = Image.open(base_path).convert("RGB")
-    layer = Image.open(overlay_path).convert("RGBA")
+def render_clip(assets, seconds, out, start=0.25, rise=180, word_gap=0.12, bob=7, fade_in=False):
+    """Animatsiyali klip. Sarlavha so'zlari birma-bir chiqadi, overlay (mokap) yuqoridan ochilib suzadi.
+    fade_in: birinchi klip uchun qora fondan paydo bo'lish. Kadrlar Pillow'da chiziladi, ffmpeg'ga stdin orqali."""
+    base = assets["base"]
+    layer = assets["overlay"]
+    words = assets["words"]
     top, bottom = layer.getbbox()[1], layer.getbbox()[3]
     alpha = layer.getchannel("A")
     frames = max(1, int(round(seconds * FPS)))
@@ -195,18 +197,26 @@ def render_clip(base_path, overlay_path, seconds, out, start=0.25, rise=180, rev
         for i in range(frames):
             t = i / FPS
             frame = base.copy()
+            for k, (img, x, y) in enumerate(words):
+                wp = _ease((t - 0.1 - k * word_gap) / 0.3)
+                if wp <= 0:
+                    continue
+                wimg = img.copy()
+                wimg.putalpha(img.getchannel("A").point(lambda a, p=wp: int(a * p)))
+                frame.paste(wimg, (x, y + int(36 * (1 - wp))), wimg)
             mt = t - start
             if mt > 0:
-                p = _ease(mt / reveal)
+                p = _ease(mt / 1.0)
                 vis = top + int((bottom - top) * p) + 1
                 piece = layer.crop((0, 0, W, min(H, vis)))
                 fade = _ease(mt / 0.4)
-                piece.putalpha(alpha.crop((0, 0, W, min(H, vis))).point(lambda a: int(a * fade)))
+                piece.putalpha(alpha.crop((0, 0, W, min(H, vis))).point(lambda a, f=fade: int(a * f)))
                 y = int(rise * (1 - _ease(mt / 0.6)))
                 if p >= 1:
                     y += int(bob * math.sin(2 * math.pi * t / 2.6))
                 frame.paste(piece, (0, y), piece)
-            frame = Image.blend(black, frame, min(1.0, t / 0.2))
+            if fade_in:
+                frame = Image.blend(black, frame, min(1.0, t / 0.2))
             proc.stdin.write(frame.tobytes())
     finally:
         proc.stdin.close()

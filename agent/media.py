@@ -163,12 +163,21 @@ def make_clip(kind, src, seconds, out):
           "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", out])
 
 
-def concat(clips, out, tmp):
-    lst = os.path.join(tmp, "list.txt")
-    with open(lst, "w") as f:
-        for c in clips:
-            f.write(f"file '{c}'\n")
-    _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", out])
+def crossfade(clips, offsets, out, fade=0.35):
+    """Kliplarni yumshoq o'tish (xfade) bilan birlashtiradi. offsets[k]: k+1-klip boshlanadigan vaqt."""
+    if len(clips) == 1:
+        _run(["ffmpeg", "-y", "-i", clips[0], "-c", "copy", out])
+        return
+    inputs = []
+    for c in clips:
+        inputs += ["-i", c]
+    parts, prev = [], "0:v"
+    for k in range(1, len(clips)):
+        label = "v" if k == len(clips) - 1 else f"x{k}"
+        parts.append(f"[{prev}][{k}:v]xfade=transition=fade:duration={fade}:offset={offsets[k - 1]:.3f}[{label}]")
+        prev = label
+    _run(["ffmpeg", "-y"] + inputs + ["-filter_complex", ";".join(parts), "-map", "[v]",
+          "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-r", "30", out])
 
 
 def burn_subtitles(video, chunks, out, tmp):

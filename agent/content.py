@@ -200,6 +200,7 @@ def _scene_durations(narration, scenes, alignment, total):
 
 
 CTA_SECONDS = 4.0
+TRANSITION = 0.35
 
 
 def reel(feedback=None, prev=None):
@@ -219,20 +220,19 @@ def reel(feedback=None, prev=None):
 
         clips = []
         for i, sc in enumerate(scenes):
-            base = os.path.join(tmp, f"base{i}.png")
-            over = os.path.join(tmp, f"over{i}.png")
-            graphics.scene_layers(sc.get("headline", ""), sc.get("highlight", ""),
-                                  sc.get("template", "phone"), sc.get("items") or [], base, over)
+            assets = graphics.scene_assets(sc.get("headline", ""), sc.get("highlight", ""),
+                                           sc.get("template", "phone"), sc.get("items") or [])
             clip = os.path.join(tmp, f"clip{i}.mp4")
-            graphics.render_clip(base, over, durations[i], clip)
+            graphics.render_clip(assets, durations[i] + TRANSITION, clip, fade_in=(i == 0))
             clips.append(clip)
-
-        cta_base = os.path.join(tmp, "ctabase.png")
-        cta_over = os.path.join(tmp, "ctaover.png")
-        graphics.cta_layers(cta_base, cta_over)
-        cta_clip = os.path.join(tmp, "cta.mp4")
-        graphics.render_clip(cta_base, cta_over, CTA_SECONDS, cta_clip, start=0.6, rise=120)
-        clips.append(cta_clip)
+        clip = os.path.join(tmp, "cta.mp4")
+        graphics.render_clip(graphics.cta_assets(), CTA_SECONDS, clip, start=0.6, rise=120, word_gap=0.15)
+        clips.append(clip)
+        # har bir sahna o'z boshlanish vaqtida (ovoz bo'g'inida) chiqadi
+        offsets, acc = [], 0.0
+        for d in durations:
+            acc += d
+            offsets.append(acc)
 
         track = media.jamendo_track("calm")
         music_path = None
@@ -245,7 +245,7 @@ def reel(feedback=None, prev=None):
         video_all = os.path.join(tmp, "all.mp4")
         subbed = os.path.join(tmp, "subbed.mp4")
         final = os.path.join(tmp, "final.mp4")
-        media.concat(clips, video_all, tmp)
+        media.crossfade(clips, offsets, video_all)
         media.burn_subtitles(video_all, chunks, subbed, tmp)
         media.mix(subbed, voice, final, music_path)
         with open(final, "rb") as f:
