@@ -1,7 +1,11 @@
 """Reels kadrlari: ekran mokaplari, katta sarlavha va oxirgi chaqiruv kadri. AI rasmsiz, kodda chiziladi."""
-from PIL import Image, ImageDraw, ImageFont
+import math
+import subprocess
+
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 W, H = 1080, 1920
+FPS = 30
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 WHITE = (255, 255, 255)
@@ -165,3 +169,47 @@ def cta_layers(base_out, overlay_out):
     _centered(ld, "Botga kirish", 1040, 72, (20, 20, 40), True)
     _centered(ld, CTA_TEXT, 1420, 44, WHITE)
     layer.save(overlay_out, "PNG")
+
+
+def _ease(x):
+    x = min(1.0, max(0.0, x))
+    return 1 - (1 - x) ** 3
+
+
+def render_clip(base_path, overlay_path, seconds, out, start=0.25, rise=180, reveal=1.0, bob=7):
+    """Animatsiyali klip: fon qotib turadi, overlay (mokap yoki tugma) yuqoridan ochilib suzib turadi.
+
+    Kadrlar Pillow'da chiziladi va ffmpeg'ga stdin orqali uzatiladi.
+    """
+    base = Image.open(base_path).convert("RGB")
+    layer = Image.open(overlay_path).convert("RGBA")
+    top, bottom = layer.getbbox()[1], layer.getbbox()[3]
+    alpha = layer.getchannel("A")
+    frames = max(1, int(round(seconds * FPS)))
+    cmd = ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
+           "-i", "-", "-frames:v", str(frames), "-c:v", "libx264", "-preset", "veryfast",
+           "-pix_fmt", "yuv420p", out]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    black = Image.new("RGB", (W, H), (0, 0, 0))
+    try:
+        for i in range(frames):
+            t = i / FPS
+            frame = base.copy()
+            mt = t - start
+            if mt > 0:
+                p = _ease(mt / reveal)
+                vis = top + int((bottom - top) * p) + 1
+                piece = layer.crop((0, 0, W, min(H, vis)))
+                fade = _ease(mt / 0.4)
+                piece.putalpha(alpha.crop((0, 0, W, min(H, vis))).point(lambda a: int(a * fade)))
+                y = int(rise * (1 - _ease(mt / 0.6)))
+                if p >= 1:
+                    y += int(bob * math.sin(2 * math.pi * t / 2.6))
+                frame.paste(piece, (0, y), piece)
+            frame = Image.blend(black, frame, min(1.0, t / 0.2))
+            proc.stdin.write(frame.tobytes())
+    finally:
+        proc.stdin.close()
+        err = proc.stderr.read()
+        if proc.wait() != 0:
+            raise RuntimeError("ffmpeg xatosi: " + err.decode(errors="ignore")[-800:])

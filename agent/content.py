@@ -224,14 +224,14 @@ def reel(feedback=None, prev=None):
             graphics.scene_layers(sc.get("headline", ""), sc.get("highlight", ""),
                                   sc.get("template", "phone"), sc.get("items") or [], base, over)
             clip = os.path.join(tmp, f"clip{i}.mp4")
-            media.make_animated_clip(base, over, durations[i], clip)
+            graphics.render_clip(base, over, durations[i], clip)
             clips.append(clip)
 
         cta_base = os.path.join(tmp, "ctabase.png")
         cta_over = os.path.join(tmp, "ctaover.png")
         graphics.cta_layers(cta_base, cta_over)
         cta_clip = os.path.join(tmp, "cta.mp4")
-        media.make_animated_clip(cta_base, cta_over, CTA_SECONDS, cta_clip, start=0.6, rise=120)
+        graphics.render_clip(cta_base, cta_over, CTA_SECONDS, cta_clip, start=0.6, rise=120)
         clips.append(cta_clip)
 
         track = media.jamendo_track("calm")
