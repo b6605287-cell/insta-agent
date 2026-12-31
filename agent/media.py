@@ -157,6 +157,22 @@ def make_clip(kind, src, seconds, out):
           "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", out])
 
 
+def make_animated_clip(base, overlay, seconds, out, start=0.25, rise=160, fade=0.5):
+    """Fon (sekin zoom) ustida overlay pastdan ko'tarilib, asta paydo bo'ladi."""
+    frames = max(1, int(round(seconds * FPS)))
+    fc = (
+        f"[0:v]scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,"
+        f"zoompan=z='min(zoom+0.0012,1.2)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+        f"s=1080x1920:fps={FPS},setsar=1,format=yuv420p[b];"
+        f"[1:v]fps={FPS},format=rgba,fade=t=in:st={start}:d={fade}:alpha=1[o];"
+        f"[b][o]overlay=x=0:y='if(lt(t,{start}),{rise},if(lt(t,{start}+{fade}),{rise}*(1-(t-{start})/{fade}),0))'"
+        f":shortest=1,format=yuv420p[v]"
+    )
+    _run(["ffmpeg", "-y", "-loop", "1", "-i", base, "-loop", "1", "-i", overlay,
+          "-filter_complex", fc, "-map", "[v]", "-frames:v", str(frames),
+          "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", out])
+
+
 def concat(clips, out, tmp):
     lst = os.path.join(tmp, "list.txt")
     with open(lst, "w") as f:

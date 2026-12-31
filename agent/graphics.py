@@ -139,24 +139,29 @@ def _grid(d, items, top):
 MOCKUPS = {"phone": _phone, "laptop": _laptop, "stats": _stats, "list": _list, "grid": _grid}
 
 
-def scene_png(headline, highlight, template, items, out):
-    """Bitta Reels sahnasi: yuqorida sarlavha, o'rtada ekran mokapi."""
+def scene_layers(headline, highlight, template, items, base_out, overlay_out):
+    """Sahna ikki qatlamda: base (fon + sarlavha, qotib turadi) va overlay (mokap, animatsiya bilan chiqadi)."""
     img = _background()
     d = ImageDraw.Draw(img)
     _centered(d, HANDLE, 90, 40, MUTED)
     _headline(d, headline, highlight, 200)
-    MOCKUPS.get(template, _phone)(d, list(items or []), 720)
-    img.save(out, "PNG")
+    img.save(base_out, "PNG")
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    MOCKUPS.get(template, _phone)(ImageDraw.Draw(layer), list(items or []), 720)
+    layer.save(overlay_out, "PNG")
 
 
-def cta_png(out):
-    """Oxirgi kadr: bot chaqiruvi va kanal nomi."""
+def cta_layers(base_out, overlay_out):
+    """Oxirgi kadr: base (sarlavha) va overlay (Botga kirish tugmasi, animatsiya bilan)."""
     img = _background()
     d = ImageDraw.Draw(img)
     _centered(d, HANDLE, 90, 40, MUTED)
     _centered(d, "Huquqni", 620, 110, WHITE, True)
     _centered(d, "bilib oling!", 740, 110, YELLOW, True)
-    _rrect(d, (120, 1000, 960, 1200), 60, (255, 210, 63))
-    _centered(d, "Botga kirish", 1040, 72, (20, 20, 40), True)
-    _centered(d, CTA_TEXT, 1420, 44, WHITE)
-    img.save(out, "PNG")
+    img.save(base_out, "PNG")
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    _rrect(ld, (120, 1000, 960, 1200), 60, (255, 210, 63))
+    _centered(ld, "Botga kirish", 1040, 72, (20, 20, 40), True)
+    _centered(ld, CTA_TEXT, 1420, 44, WHITE)
+    layer.save(overlay_out, "PNG")
