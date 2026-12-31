@@ -6,6 +6,7 @@
 import io
 import json
 import os
+import re
 import uuid
 
 import requests
@@ -31,17 +32,17 @@ Qoidalar:
 Faqat JSON qaytar: {{"caption": "...", "hashtags": ["#..."], "slides": [{{"title": "...", "body": "..."}}]}}"""
 
 
-SKIP_WORDS = ("image", "tts", "live", "embedding", "preview", "exp", "audio", "robotics")
+TEXT_MODEL = re.compile(r"^gemini-(\d+(?:\.\d+)?)-flash(-lite)?$")
 
 
 def gemini_headers():
     return {"x-goog-api-key": os.environ["GEMINI_API_KEY"]}
 
 
-def pick_model():
-    """Joriy modellar ro'yxatidan matnli 'flash' modelini tanlaydi (qo'lda nom kerak emas)."""
+def candidate_models():
+    """Matnli 'gemini-<versiya>-flash' modellari, eng yangisi birinchi. GEMINI_MODEL berilsa — faqat o'sha."""
     if os.environ.get("GEMINI_MODEL"):
-        return os.environ["GEMINI_MODEL"]
+        return [os.environ["GEMINI_MODEL"]]
     r = requests.get(
         "https://generativelanguage.googleapis.com/v1beta/models",
         params={"pageSize": 1000},
@@ -49,18 +50,17 @@ def pick_model():
         timeout=30,
     )
     r.raise_for_status()
-    candidates = []
+    found = []
     for m in r.json().get("models", []):
         name = m["name"].removeprefix("models/")
-        if "generateContent" not in m.get("supportedGenerationMethods", []):
+        match = TEXT_MODEL.match(name)
+        if not match or "generateContent" not in m.get("supportedGenerationMethods", []):
             continue
-        if "flash" not in name or any(w in name for w in SKIP_WORDS):
-            continue
-        candidates.append(name)
-    if not candidates:
-        raise RuntimeError("Gemini'da mos flash modeli topilmadi")
-    # Eng yangi versiya odatda leksik jihatdan katta bo'ladi (masalan 3.x > 2.x)
-    return sorted(candidates, reverse=True)[0]
+        # Versiya bo'yicha, bir xil versiyada oddiy flash lite'dan oldin
+        found.append(((float(match.group(1)), match.group(2) is None), name))
+    if not found:
+        raise RuntimeError("Gemini'da matnli flash modeli topilmadi")
+    return [name for _, name in sorted(found, reverse=True)]
 
 
 def generate(feedback=None, previous_caption=None):
@@ -75,17 +75,25 @@ def generate(feedback=None, previous_caption=None):
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json"},
     }
-    model = pick_model()
-    print(f"Gemini modeli: {model}")
-    r = requests.post(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        headers=gemini_headers(),
-        json=body,
-        timeout=120,
-    )
-    r.raise_for_status()
-    text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-    return json.loads(text)
+    last_error = None
+    for model in candidate_models()[:5]:
+        print(f"Gemini modeli urinilmoqda: {model}")
+        r = requests.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            headers=gemini_headers(),
+            json=body,
+            timeout=120,
+        )
+        if r.status_code in (400, 404, 429, 503):
+            # Bu model mavjud emas yoki limiti tugagan: keyingisini sinaymiz
+            last_error = f"{model}: {r.status_code} {r.text[:300]}"
+            print(last_error)
+            continue
+        r.raise_for_status()
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        print(f"Ishlatildi: {model}")
+        return json.loads(text)
+    raise RuntimeError(f"Hech bir Gemini modeli ishlamadi. Oxirgi xato: {last_error}")
 
 
 def load_fonts():
