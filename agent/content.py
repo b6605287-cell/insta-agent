@@ -213,25 +213,6 @@ def carousel(feedback=None, prev=None):
 
 # ---------- Reels ----------
 
-def _fallback_clip(query, per, out, tmp, i):
-    """AI rasm bo'lmasa: Pixabay video, so'ng rasm, so'ng oddiy fon."""
-    video = media.pixabay_video(query)
-    if video:
-        src = os.path.join(tmp, f"fv{i}.mp4")
-        with open(src, "wb") as f:
-            f.write(video)
-        media.make_clip("video", src, per, out)
-        return
-    photo = media.pixabay_photo(query)
-    if photo:
-        src = os.path.join(tmp, f"fp{i}.jpg")
-        with open(src, "wb") as f:
-            f.write(photo)
-        media.make_clip("image", src, per, out)
-        return
-    media.make_clip("color", None, per, out)
-
-
 def _scene_durations(narration, scenes, alignment, total):
     """Har sahna o'z narration qismi ovozda aytilgan vaqtga teng bo'ladi. Topilmasa None."""
     starts = alignment["character_start_times_seconds"]
@@ -269,13 +250,12 @@ def reel(feedback=None, prev=None):
         for i, sc in enumerate(scenes):
             clip = os.path.join(tmp, f"clip{i}.mp4")
             png = _scene_image(sc.get("visual_en") or sc.get("query_en") or "law")
-            if png:
-                src = os.path.join(tmp, f"img{i}.png")
-                with open(src, "wb") as f:
-                    f.write(png)
-                media.make_clip("image", src, durations[i], clip)
-            else:
-                _fallback_clip(sc.get("query_en") or "law", durations[i], clip, tmp, i)
+            if not png:
+                raise RuntimeError(f"Reels sahna {i + 1}: Gemini rasm bermadi, reel yaratilmadi")
+            src = os.path.join(tmp, f"img{i}.png")
+            with open(src, "wb") as f:
+                f.write(png)
+            media.make_clip("image", src, durations[i], clip)
             clips.append(clip)
 
         track = media.jamendo_track("calm")
