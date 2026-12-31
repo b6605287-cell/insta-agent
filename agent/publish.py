@@ -4,7 +4,7 @@ Ishlatiladigan Graph API: Facebook Login (graph.facebook.com) orqali Instagram.
 """
 import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import requests
 
@@ -52,23 +52,56 @@ def publish_post(post):
     return ig("POST", f"{IG_USER_ID}/media_publish", creation_id=container)["id"]
 
 
-def due(post, now):
-    return post.get("scheduled_at") is None or datetime.fromisoformat(post["scheduled_at"]) <= now
+TZ = timezone(timedelta(hours=5))  # Toshkent
+REEL_DAYS = {0, 2, 4, 6}      # Du, Chor, Juma, Yak
+CAROUSEL_DAYS = {1, 3, 5}     # Se, Pay, Shan
+SLOT_HOUR = 20                # 20:00 Toshkent
+
+
+def kinds_due(now):
+    if now.hour != SLOT_HOUR:
+        return []
+    kinds = []
+    if now.weekday() in REEL_DAYS:
+        kinds.append("reel")
+    if now.weekday() in CAROUSEL_DAYS:
+        kinds.append("carousel")
+    return kinds
+
+
+def already_published_today(kind, now):
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    rows = db_select("posts", type=f"eq.{kind}", status="in.(published,publishing)",
+                     updated_at=f"gte.{start}", select="id", limit="1")
+    return bool(rows)
+
+
+def publish_one(kind):
+    rows = db_select("posts", type=f"eq.{kind}", status="eq.approved", select="*",
+                     order="created_at.asc", limit="1")
+    if not rows:
+        print(f"Tasdiqlangan {kind} yo'q")
+        return
+    post = rows[0]
+    db_update("posts", post["id"], {"status": "publishing", "updated_at": datetime.now(timezone.utc).isoformat()})
+    try:
+        media_id = publish_post(post)
+        db_update("posts", post["id"], {"status": "published", "instagram_media_id": media_id,
+                                        "updated_at": datetime.now(timezone.utc).isoformat()})
+        print(f"Joylandi: {post['id']} -> {media_id}")
+    except Exception as e:  # noqa: BLE001
+        db_update("posts", post["id"], {"status": "failed", "error": str(e)[:1000]})
+        print(f"Xato: {post['id']}: {e}")
 
 
 def main():
-    now = datetime.now(timezone.utc)
-    for post in db_select("posts", status="eq.approved", select="*"):
-        if not due(post, now):
-            continue
-        db_update("posts", post["id"], {"status": "publishing"})
-        try:
-            media_id = publish_post(post)
-            db_update("posts", post["id"], {"status": "published", "instagram_media_id": media_id})
-            print(f"Joylandi: {post['id']} -> {media_id}")
-        except Exception as e:  # noqa: BLE001
-            db_update("posts", post["id"], {"status": "failed", "error": str(e)[:1000]})
-            print(f"Xato: {post['id']}: {e}")
+    now = datetime.now(TZ)
+    if os.environ.get("FORCE_PUBLISH") == "1":
+        kinds = ["reel", "carousel"]  # qo'lda ishga tushirilganda darhol
+    else:
+        kinds = [k for k in kinds_due(now) if not already_published_today(k, now)]
+    for kind in kinds:
+        publish_one(kind)
 
 
 if __name__ == "__main__":

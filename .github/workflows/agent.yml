@@ -6,9 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       topic:
-        description: "Karusel mavzusi (bo'sh qolsa standart mavzu ishlatiladi)"
+        description: "Mavzu (bo'sh qolsa standart mavzu ishlatiladi)"
         required: false
         type: string
+      publish_now:
+        description: "Tasdiqlangan postlarni darhol joylash"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: insta-agent
@@ -17,7 +22,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       SUPABASE_URL: https://ftwrpjkknmbdammaoiqu.supabase.co
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -27,7 +32,11 @@ jobs:
       INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
       INSTAGRAM_APP_SECRET: ${{ secrets.INSTAGRAM_APP_SECRET }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+      ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+      JAMENDO_API_KEY: ${{ secrets.JAMENDO_API_KEY }}
       TOPIC: ${{ inputs.topic }}
+      FORCE_PUBLISH: ${{ inputs.publish_now && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -40,10 +49,10 @@ jobs:
       - name: Instagram tokenini yangilash
         run: python agent/ig_token.py
 
-      - name: Karusel yaratish yoki tahrirni qayta ishlash
-        run: python agent/create_carousel.py
+      - name: Kontent yaratish yoki tahrirni qayta ishlash
+        run: python agent/create_content.py
 
-      - name: Tasdiqlash botini tekshirish
+      - name: Tasdiqlash botiga yangi qoralamalarni yuborish
         run: python agent/approve.py
 
       - name: Tasdiqlangan postlarni joylash
