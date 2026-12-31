@@ -68,13 +68,18 @@ def _candidate_models():
 def _gemini_json(prompt):
     last = None
     for model in _candidate_models()[:5]:
-        r = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            headers=_gemini_headers(),
-            json={"contents": [{"parts": [{"text": prompt}]}],
-                  "generationConfig": {"responseMimeType": "application/json"}},
-            timeout=120,
-        )
+        try:
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers=_gemini_headers(),
+                json={"contents": [{"parts": [{"text": prompt}]}],
+                      "generationConfig": {"responseMimeType": "application/json"}},
+                timeout=300,
+            )
+        except requests.exceptions.Timeout:
+            last = f"{model}: javob vaqtida kelmadi"
+            print(last)
+            continue
         if r.status_code in (400, 404, 429, 503):
             last = f"{model}: {r.status_code} {r.text[:300]}"
             print(last)
