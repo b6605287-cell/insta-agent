@@ -29,8 +29,8 @@ def ensure_token():
             "https://graph.instagram.com/access_token",
             params={
                 "grant_type": "ig_exchange_token",
-                "client_secret": os.environ["INSTAGRAM_APP_SECRET"],
-                "access_token": os.environ["INSTAGRAM_ACCESS_TOKEN"],
+                "client_secret": os.environ["INSTAGRAM_APP_SECRET"].strip(),
+                "access_token": os.environ["INSTAGRAM_ACCESS_TOKEN"].strip(),
             },
             timeout=30,
         )
