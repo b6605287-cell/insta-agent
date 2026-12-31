@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
+    inputs:
+      topic:
+        description: "Karusel mavzusi (bo'sh qolsa standart mavzu ishlatiladi)"
+        required: false
+        type: string
 
 concurrency:
   group: insta-agent
@@ -21,6 +26,8 @@ jobs:
       INSTAGRAM_USER_ID: ${{ secrets.INSTAGRAM_USER_ID }}
       INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
       INSTAGRAM_APP_SECRET: ${{ secrets.INSTAGRAM_APP_SECRET }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      TOPIC: ${{ inputs.topic }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,6 +39,9 @@ jobs:
 
       - name: Instagram tokenini yangilash
         run: python agent/ig_token.py
+
+      - name: Karusel yaratish yoki tahrirni qayta ishlash
+        run: python agent/create_carousel.py
 
       - name: Tasdiqlash botini tekshirish
         run: python agent/approve.py
