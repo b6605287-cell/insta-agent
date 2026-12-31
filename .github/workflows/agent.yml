@@ -31,7 +31,7 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Instagram tokenini yangilash
-        run: python agent/token.py
+        run: python agent/ig_token.py
 
       - name: Tasdiqlash botini tekshirish
         run: python agent/approve.py
