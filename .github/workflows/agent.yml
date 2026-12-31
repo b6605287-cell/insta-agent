@@ -54,6 +54,9 @@ jobs:
       - name: Instagram tokenini yangilash
         run: python agent/ig_token.py
 
+      - name: Reels uchun admindan ma'lumot so'rash (ertalab)
+        run: python agent/reel_request.py
+
       - name: Kontent yaratish yoki tahrirni qayta ishlash
         run: python agent/create_content.py
 

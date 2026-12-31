@@ -29,7 +29,7 @@ Qoidalar:
 Faqat JSON qaytar: {{"caption": "...", "hashtags": ["#..."], "slides": [{{"title": "...", "body": "...", "query_en": "..."}}]}}"""
 
 REEL_PROMPT = """Sen O'zbekiston Huquq fani bo'yicha Instagram Reels ssenariysi muallifisan.
-Mavzu: {topic}
+{source}
 {revision}
 Vazifa: o'zbek tilida (lotin yozuvida) 30-40 soniyalik Reels ssenariysi yoz.
 Qoidalar:
@@ -203,9 +203,14 @@ CTA_SECONDS = 4.0
 TRANSITION = 0.35
 
 
-def reel(feedback=None, prev=None):
-    """Qaytaradi: (data, [mp4_bytes]). Sahnalar grafik mokap, oxirida chaqiruv kadri."""
-    data = _gemini_json(_prompt(REEL_PROMPT, feedback, prev))
+def reel(feedback=None, prev=None, brief=None):
+    """Qaytaradi: (data, [mp4_bytes]). brief: admin yuborgan ma'lumot (bo'lsa, faqat shu asosida yoziladi)."""
+    if brief:
+        source = ("Admin bergan ma'lumot. Ssenariy FAQAT shu ma'lumot asosida yozilsin, "
+                  "yangi fakt yoki qonun moddasi qo'shma:\n" + brief)
+    else:
+        source = f"Mavzu: {TOPIC}"
+    data = _gemini_json(_prompt(REEL_PROMPT, feedback, prev).replace("{source}", source))
     scenes = data["scenes"][:5]
     with tempfile.TemporaryDirectory() as tmp:
         voice_bytes, alignment = media.tts_with_timestamps(data["narration"])
